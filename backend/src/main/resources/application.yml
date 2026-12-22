@@ -16,6 +16,10 @@ spring:
     properties:
       hibernate:
         format_sql: true
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
   jackson:
     default-property-inclusion: non_null
 
@@ -31,3 +35,7 @@ management:
 springdoc:
   swagger-ui:
     path: /swagger-ui.html
+
+app:
+  storage:
+    cv-directory: ./uploads/cv
