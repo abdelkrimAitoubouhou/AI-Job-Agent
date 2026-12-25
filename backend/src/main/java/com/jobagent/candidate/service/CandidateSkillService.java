@@ -9,6 +9,7 @@ import com.jobagent.candidate.repository.CandidateProfileRepository;
 import com.jobagent.candidate.repository.CandidateSkillRepository;
 import com.jobagent.common.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
+import java.util.ArrayList;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -66,4 +67,40 @@ public class CandidateSkillService {
             ));
         skillRepository.delete(skill);
     }
+
+
+    public List<CandidateSkillResponse> addConfirmedSkills(
+            Long candidateId,
+            List<CandidateSkillRequest> requests
+    ) {
+        CandidateProfile candidate = profileRepository.findById(candidateId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Candidate not found: " + candidateId
+                ));
+
+        List<CandidateSkillResponse> savedSkills = new ArrayList<>();
+
+        for (CandidateSkillRequest request : requests) {
+
+            String normalizedName = request.name().trim();
+
+            if (skillRepository.existsByCandidateIdAndNameIgnoreCase(
+                    candidateId, normalizedName)) {
+                continue;
+            }
+
+            CandidateSkill skill = mapper.toEntity(request);
+
+            skill.setName(normalizedName);
+            skill.setCandidate(candidate);
+            skill.setVerifiedByCandidate(true);
+
+            savedSkills.add(
+                    mapper.toResponse(skillRepository.save(skill))
+            );
+        }
+
+        return savedSkills;
+    }
+
 }

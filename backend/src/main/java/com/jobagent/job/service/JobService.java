@@ -1,0 +1,201 @@
+package com.jobagent.job.service;
+
+import com.jobagent.common.exception.ResourceNotFoundException;
+import com.jobagent.company.entity.Company;
+import com.jobagent.company.repository.CompanyRepository;
+import com.jobagent.job.dto.JobRequest;
+import com.jobagent.job.dto.JobResponse;
+import com.jobagent.job.entity.Job;
+import com.jobagent.job.entity.enums.JobStatus;
+import com.jobagent.job.repository.JobRepository;
+import com.jobagent.job.entity.enums.JobType;
+import com.jobagent.job.entity.enums.WorkMode;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.*;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+@Service
+@RequiredArgsConstructor
+@Transactional
+public class JobService {
+
+    private static final Set<String> ALLOWED_SORT_FIELDS =
+        Set.of("title", "location", "createdAt", "publishedAt", "expiresAt", "salaryMin");
+
+    private final JobRepository jobRepository;
+    private final CompanyRepository companyRepository;
+
+    public JobResponse create(JobRequest request) {
+        validateBusinessRules(request);
+        Company company = findCompany(request.companyId());
+
+        Job job = Job.builder()
+            .title(request.title().trim())
+            .description(request.description().trim())
+            .company(company)
+            .location(normalize(request.location()))
+            .jobType(request.jobType())
+            .workMode(request.workMode())
+            .status(request.status() == null ? JobStatus.ACTIVE : request.status())
+            .salaryMin(request.salaryMin())
+            .salaryMax(request.salaryMax())
+            .salaryCurrency(normalizeCurrency(request.salaryCurrency()))
+            .requiredSkills(normalizeSkills(request.requiredSkills()))
+            .sourceName(normalize(request.sourceName()))
+            .sourceUrl(normalize(request.sourceUrl()))
+            .publishedAt(request.publishedAt())
+            .expiresAt(request.expiresAt())
+            .build();
+
+        return JobResponse.from(jobRepository.save(job));
+    }
+
+    @Transactional(readOnly = true)
+    public JobResponse getById(Long id) {
+        return JobResponse.from(findJob(id));
+    }
+
+    @Transactional(readOnly = true)
+    public Page<JobResponse> getAll(int page, int size, String sortBy, String direction) {
+        validatePage(page, size, sortBy);
+        Sort.Direction sortDirection = parseDirection(direction);
+        Pageable pageable = PageRequest.of(page, size, Sort.by(sortDirection, sortBy));
+        return jobRepository.findAll(pageable).map(JobResponse::from);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<JobResponse> search(
+        String q, Long companyId, String location, JobType jobType,
+        WorkMode workMode, JobStatus status, String skill,
+        int page, int size, String sortBy, String direction
+    ) {
+        validatePage(page, size, sortBy);
+        if (companyId != null && !companyRepository.existsById(companyId)) {
+            throw new ResourceNotFoundException("Company not found: " + companyId);
+        }
+        Pageable pageable = PageRequest.of(page, size,
+            Sort.by(parseDirection(direction), sortBy));
+
+        return jobRepository.search(
+            normalize(q), companyId, normalize(location),
+            jobType, workMode, status, normalize(skill), pageable
+        ).map(JobResponse::from);
+    }
+
+    public JobResponse update(Long id, JobRequest request) {
+        validateBusinessRules(request);
+        Job job = findJob(id);
+        Company company = findCompany(request.companyId());
+
+        job.setTitle(request.title().trim());
+        job.setDescription(request.description().trim());
+        job.setCompany(company);
+        job.setLocation(normalize(request.location()));
+        job.setJobType(request.jobType());
+        job.setWorkMode(request.workMode());
+        if (request.status() != null) job.setStatus(request.status());
+        job.setSalaryMin(request.salaryMin());
+        job.setSalaryMax(request.salaryMax());
+        job.setSalaryCurrency(normalizeCurrency(request.salaryCurrency()));
+        job.getRequiredSkills().clear();
+        job.getRequiredSkills().addAll(normalizeSkills(request.requiredSkills()));
+        job.setSourceName(normalize(request.sourceName()));
+        job.setSourceUrl(normalize(request.sourceUrl()));
+        job.setPublishedAt(request.publishedAt());
+        job.setExpiresAt(request.expiresAt());
+
+        return JobResponse.from(jobRepository.save(job));
+    }
+
+    public void delete(Long id) {
+        jobRepository.delete(findJob(id));
+    }
+
+    public JobResponse changeStatus(Long id, JobStatus status) {
+        if (status == null) {
+            throw new IllegalArgumentException("Job status is required.");
+        }
+        Job job = findJob(id);
+        job.setStatus(status);
+        if (status == JobStatus.ACTIVE && job.getPublishedAt() == null) {
+            job.setPublishedAt(LocalDateTime.now());
+        }
+        return JobResponse.from(jobRepository.save(job));
+    }
+
+    public int expireOldJobs() {
+        List<Job> expiredJobs = jobRepository.findAllByStatusAndExpiresAtBefore(
+            JobStatus.ACTIVE, LocalDate.now()
+        );
+        expiredJobs.forEach(job -> job.setStatus(JobStatus.EXPIRED));
+        jobRepository.saveAll(expiredJobs);
+        return expiredJobs.size();
+    }
+
+    private Job findJob(Long id) {
+        return jobRepository.findById(id)
+            .orElseThrow(() -> new ResourceNotFoundException("Job not found: " + id));
+    }
+
+    private Company findCompany(Long id) {
+        return companyRepository.findById(id)
+            .orElseThrow(() -> new ResourceNotFoundException("Company not found: " + id));
+    }
+
+    private void validateBusinessRules(JobRequest request) {
+        BigDecimal min = request.salaryMin();
+        BigDecimal max = request.salaryMax();
+        if (min != null && max != null && min.compareTo(max) > 0) {
+            throw new IllegalArgumentException("Minimum salary cannot exceed maximum salary.");
+        }
+        if (request.expiresAt() != null && request.publishedAt() != null
+            && request.expiresAt().isBefore(request.publishedAt().toLocalDate())) {
+            throw new IllegalArgumentException("Expiration date cannot be before publication date.");
+        }
+        boolean willBeActive = request.status() == null || request.status() == JobStatus.ACTIVE;
+        if (willBeActive && request.expiresAt() != null
+            && request.expiresAt().isBefore(LocalDate.now())) {
+            throw new IllegalArgumentException("An active job cannot have an expiration date in the past.");
+        }
+    }
+
+    private void validatePage(int page, int size, String sortBy) {
+        if (page < 0) throw new IllegalArgumentException("Page must be greater than or equal to 0.");
+        if (size < 1 || size > 100) throw new IllegalArgumentException("Page size must be between 1 and 100.");
+        if (!ALLOWED_SORT_FIELDS.contains(sortBy)) throw new IllegalArgumentException("Invalid sort field.");
+    }
+
+    private Sort.Direction parseDirection(String direction) {
+        try {
+            return Sort.Direction.fromString(direction == null ? "desc" : direction);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Sort direction must be 'asc' or 'desc'.");
+        }
+    }
+
+    private String normalize(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private String normalizeCurrency(String currency) {
+        return currency == null || currency.isBlank() ? "MAD" : currency.trim().toUpperCase();
+    }
+
+    private Set<String> normalizeSkills(Set<String> skills) {
+        if (skills == null) return new LinkedHashSet<>();
+        return skills.stream()
+            .filter(s -> s != null && !s.isBlank())
+            .map(String::trim)
+            .map(s -> s.toLowerCase())
+            .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+}
