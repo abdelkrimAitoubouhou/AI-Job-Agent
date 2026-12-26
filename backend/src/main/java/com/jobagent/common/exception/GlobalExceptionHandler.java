@@ -1,6 +1,7 @@
 package com.jobagent.common.exception;
 
 import com.jobagent.common.dto.ApiError;
+import com.jobagent.common.exception.ExternalJobPageException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -55,6 +56,12 @@ public class GlobalExceptionHandler {
             "The external job page could not be retrieved.",
             request
         );
+    }
+
+    @ExceptionHandler(ExternalJobPageException.class)
+    public ResponseEntity<ApiError> handleUnreadableJobPage(
+            ExternalJobPageException ex, HttpServletRequest request) {
+        return buildResponse(HttpStatus.BAD_GATEWAY, ex.getMessage(), request);
     }
 
     private ResponseEntity<ApiError> buildResponse(

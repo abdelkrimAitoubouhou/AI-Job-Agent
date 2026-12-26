@@ -60,15 +60,33 @@ La configuration locale utilise le profil `dev` et autorise temporairement les r
 | POST | `/api/job-collections/{sourceId}/fetch` | Lancer une collecte |
 | GET | `/api/job-collections/{sourceId}/history` | Consulter l'historique de collecte |
 
-L'import d'une offre accepte `url` et, facultativement, `companyName`, `location`,
-`jobType` et `workMode`. L'API lit les métadonnées JobPosting/JSON-LD et Open Graph
-disponibles sur la page. Les champs non détectés restent inconnus et peuvent être
-fournis dans la requête. Une URL déjà importée renvoie l'offre existante plutôt que
-de créer un doublon. Les collecteurs RSS/Atom et RemoteOK normalisent également les
-champs disponibles (description, entreprise, date, compétences, contrat, salaire,
-lieu et expiration).
+L'import d'une offre accepte `url` et, facultativement, `title`, `description`,
+`companyName`, `location`, `jobType` et `workMode`. L'API suit les redirections HTTP
+publiques (maximum cinq) et lit les métadonnées JobPosting/JSON-LD et Open Graph
+disponibles sur la page. Les champs fournis dans la requête sont prioritaires.
+Une URL déjà importée renvoie l'offre existante plutôt que de créer un doublon.
+Les collecteurs RSS/Atom et RemoteOK normalisent également les champs disponibles
+(description, entreprise, date, compétences, contrat, salaire, lieu et expiration).
 L'import lit le HTML accessible directement; les pages rendues uniquement en
 JavaScript ou protégées par une authentification peuvent ne pas être analysables.
+Pour ces pages (notamment certaines pages LinkedIn), renseigner `title` et
+`description` permet d'importer manuellement l'offre même si le site bloque l'agent.
+Sans contenu exploitable, l'API renvoie `502 Bad Gateway` avec une explication, pas
+une erreur `400` de validation.
+
+Exemple de saisie manuelle dans Swagger pour une offre LinkedIn inaccessible :
+
+```json
+{
+  "url": "https://lnkd.in/p/e8XQHTNx",
+  "title": "Intitulé du poste",
+  "description": "Description de l'offre",
+  "companyName": "Nom de l'entreprise",
+  "location": "Casablanca",
+  "jobType": "CDI",
+  "workMode": "HYBRID"
+}
+```
 
 La recherche conserve les filtres `q`, `companyId`, `location`, `jobType`, `workMode`,
 `status` et `skill`. Elle accepte aussi `jobTypes` répétable pour plusieurs contrats,

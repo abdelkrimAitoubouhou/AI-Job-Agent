@@ -2,6 +2,7 @@ package com.jobagent.jobcollection.service;
 
 import com.jobagent.company.entity.Company;
 import com.jobagent.company.repository.CompanyRepository;
+import com.jobagent.common.exception.ExternalJobPageException;
 import com.jobagent.job.dto.JobResponse;
 import com.jobagent.job.entity.Job;
 import com.jobagent.job.entity.enums.JobStatus;
@@ -22,12 +23,15 @@ import org.springframework.web.util.HtmlUtils;
 import java.net.InetAddress;
 import java.net.http.HttpClient;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.LocalDate;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
@@ -37,6 +41,9 @@ import java.util.regex.Pattern;
 @Service
 @RequiredArgsConstructor
 public class ManualJobImportService {
+
+    private static final int MAX_REDIRECTS = 5;
+    private static final int MAX_PAGE_SIZE_BYTES = 2 * 1024 * 1024;
 
     private final JobRepository jobRepository;
     private final CompanyRepository companyRepository;
@@ -66,22 +73,35 @@ public class ManualJobImportService {
         Job existing = jobRepository.findBySourceUrl(canonicalUrl).orElse(null);
         if (existing != null) return new JobImportResponse(JobResponse.from(existing), false);
 
-        String html = restClient.get()
-            .uri(canonicalUrl)
-            .retrieve()
-            .body(String.class);
-        if (html == null || html.isBlank()) {
-            throw new IllegalArgumentException("The job URL returned no readable content.");
+        FetchedPage page;
+        try {
+            page = fetchPage(canonicalUrl);
+        } catch (ExternalJobPageException ex) {
+            if (!hasManualJobDetails(request)) throw ex;
+            page = new FetchedPage("", canonicalUrl);
         }
 
-        ImportedJob imported = extract(html, canonicalUrl);
+        String finalUrl = JobUrlNormalizer.normalize(page.url());
+        Job existingAtDestination = jobRepository.findBySourceUrl(finalUrl).orElse(null);
+        if (existingAtDestination != null) {
+            return new JobImportResponse(JobResponse.from(existingAtDestination), false);
+        }
+
+        ImportedJob imported = page.html().isBlank()
+            ? emptyImportedJob()
+            : extract(page.html(), finalUrl);
+        String title = limit(firstText(request.title(), imported.title()), 200);
+        String description = firstText(request.description(), imported.description());
+        if (title == null || description == null) {
+            throw unreadablePage(finalUrl);
+        }
         String companyName = limit(
-            firstText(request.companyName(), imported.companyName(), hostName(canonicalUrl)), 150
+            firstText(request.companyName(), imported.companyName(), hostName(finalUrl)), 150
         );
         Company company = companyRepository.findByNameIgnoreCase(companyName)
             .orElseGet(() -> companyRepository.save(Company.builder()
                 .name(companyName)
-                .website(hostUrl(canonicalUrl))
+                .website(hostUrl(finalUrl))
                 .industry("Technology")
                 .location(limit(firstText(request.location(), imported.location(), null), 100))
                 .build()));
@@ -91,11 +111,11 @@ public class ManualJobImportService {
             : firstNonNull(imported.jobType(), detectJobType(imported.title(), imported.description()));
         WorkMode workMode = request.workMode() != null
             ? request.workMode()
-            : imported.workMode();
+            : imported.workMode() == null ? WorkMode.UNKNOWN : imported.workMode();
 
         Job job = Job.builder()
-            .title(limit(imported.title(), 200))
-            .description(imported.description())
+            .title(title)
+            .description(description)
             .company(company)
             .location(limit(firstText(request.location(), imported.location(), null), 150))
             .jobType(jobType)
@@ -106,13 +126,101 @@ public class ManualJobImportService {
             .salaryMax(imported.salaryMax())
             .salaryCurrency(imported.salaryCurrency())
             .requiredSkills(new LinkedHashSet<>(imported.skills()))
-            .sourceName(limit(hostName(canonicalUrl), 100))
-            .sourceUrl(canonicalUrl)
+            .sourceName(limit(hostName(finalUrl), 100))
+            .sourceUrl(finalUrl)
             .publishedAt(imported.publishedAt())
             .expiresAt(imported.expiresAt())
             .build();
 
         return new JobImportResponse(JobResponse.from(jobRepository.save(job)), true);
+    }
+
+    private FetchedPage fetchPage(String initialUrl) {
+        String currentUrl = initialUrl;
+        Set<String> visited = new HashSet<>();
+
+        for (int redirect = 0; redirect <= MAX_REDIRECTS; redirect++) {
+            currentUrl = JobUrlNormalizer.normalize(currentUrl);
+            validatePublicUrl(currentUrl);
+            if (!visited.add(currentUrl)) {
+                throw new ExternalJobPageException("The job link contains a redirect loop.");
+            }
+
+            final String requestUrl = currentUrl;
+            FetchResponse response;
+            try {
+                response = restClient.get()
+                    .uri(requestUrl)
+                    .exchange((request, clientResponse) -> new FetchResponse(
+                        clientResponse.getStatusCode().value(),
+                        clientResponse.getHeaders().getLocation(),
+                        readPageBody(clientResponse)
+                    ));
+            } catch (ExternalJobPageException ex) {
+                throw ex;
+            } catch (Exception ex) {
+                throw new ExternalJobPageException(
+                    "The job site could not be read. It may require sign-in or block automated access.",
+                    ex
+                );
+            }
+
+            if (response.status() >= 300 && response.status() < 400) {
+                if (response.location() == null) {
+                    throw new ExternalJobPageException("The job site returned a redirect without a destination.");
+                }
+                if (redirect == MAX_REDIRECTS) {
+                    throw new ExternalJobPageException("The job link redirected too many times.");
+                }
+                try {
+                    currentUrl = URI.create(requestUrl).resolve(response.location()).toString();
+                    currentUrl = JobUrlNormalizer.normalize(currentUrl);
+                } catch (IllegalArgumentException ex) {
+                    throw new ExternalJobPageException("The job link redirected to an invalid URL.", ex);
+                }
+                continue;
+            }
+            if (response.status() < 200 || response.status() >= 300) {
+                throw new ExternalJobPageException(
+                    "The job site returned HTTP " + response.status()
+                        + ". It may require sign-in or block automated access."
+                );
+            }
+            if (response.body() == null || response.body().isBlank()) {
+                throw unreadablePage(currentUrl);
+            }
+            return new FetchedPage(response.body(), currentUrl);
+        }
+        throw new ExternalJobPageException("The job link redirected too many times.");
+    }
+
+    private String readPageBody(org.springframework.http.client.ClientHttpResponse response) throws IOException {
+        long contentLength = response.getHeaders().getContentLength();
+        if (contentLength > MAX_PAGE_SIZE_BYTES) {
+            throw new ExternalJobPageException("The job page is too large to import.");
+        }
+        byte[] body = response.getBody().readNBytes(MAX_PAGE_SIZE_BYTES + 1);
+        if (body.length > MAX_PAGE_SIZE_BYTES) {
+            throw new ExternalJobPageException("The job page is too large to import.");
+        }
+        return new String(body, StandardCharsets.UTF_8);
+    }
+
+    private boolean hasManualJobDetails(JobImportRequest request) {
+        return request.title() != null && !request.title().isBlank()
+            && request.description() != null && !request.description().isBlank();
+    }
+
+    private ImportedJob emptyImportedJob() {
+        return new ImportedJob(null, null, null, null, null, Set.of(), null, null, null, null);
+    }
+
+    private ExternalJobPageException unreadablePage(String url) {
+        return new ExternalJobPageException(
+            "No readable job details were found at " + url
+                + ". LinkedIn and other job sites may require sign-in or block automated access. "
+                + "Provide title and description to import the link manually."
+        );
     }
 
     private String hostName(String url) {
@@ -137,7 +245,7 @@ public class ManualJobImportService {
         } catch (IllegalArgumentException ex) {
             throw ex;
         } catch (Exception ex) {
-            throw new IllegalArgumentException("Unable to resolve source URL.");
+            throw new ExternalJobPageException("Unable to resolve the job site URL.", ex);
         }
     }
 
@@ -151,8 +259,8 @@ public class ManualJobImportService {
                 JsonNode job = findJobPosting(root);
                 if (job != null) {
                     return new ImportedJob(
-                        clean(firstText(text(job, "title"), meta(html, "og:title"), title(html), "Imported job")),
-                        clean(firstText(text(job, "description"), meta(html, "description"), "Job imported from " + url)),
+                        clean(firstText(text(job, "title"), meta(html, "og:title"), title(html))),
+                        clean(firstText(text(job, "description"), meta(html, "description"))),
                         clean(companyName(job, html)),
                         jobLocation(job),
                         extractJobType(text(job, "employmentType")),
@@ -168,9 +276,8 @@ public class ManualJobImportService {
             }
         }
 
-        String title = firstText(meta(html, "og:title"), title(html), "Imported job");
-        String description = firstText(meta(html, "og:description"), meta(html, "description"),
-            "Job imported from " + url);
+        String title = firstText(meta(html, "og:title"), title(html));
+        String description = firstText(meta(html, "og:description"), meta(html, "description"));
         String combined = title + " " + description + " " + Objects.toString(meta(html, "job:salary"), "");
         JobCompensationParser.Compensation compensation = textCompensation(combined);
         return new ImportedJob(
@@ -431,4 +538,8 @@ public class ManualJobImportService {
             return compensation == null ? null : compensation.currency();
         }
     }
+
+    private record FetchedPage(String html, String url) {}
+
+    private record FetchResponse(int status, URI location, String body) {}
 }
