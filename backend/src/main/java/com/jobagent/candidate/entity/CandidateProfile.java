@@ -1,5 +1,6 @@
 package com.jobagent.candidate.entity;
 
+import com.jobagent.application.entity.ApplicationDraft;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -76,6 +77,10 @@ public class CandidateProfile {
     @Builder.Default
     @OneToMany(mappedBy = "candidate", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<CandidateDocument> documents = new ArrayList<>();
+
+    @Builder.Default
+    @OneToMany(mappedBy = "candidate", cascade = CascadeType.REMOVE, orphanRemoval = true)
+    private List<ApplicationDraft> applicationDrafts = new ArrayList<>();
 
     @PrePersist
     protected void onCreate() {

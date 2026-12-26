@@ -54,12 +54,18 @@ La configuration locale utilise le profil `dev` et autorise temporairement les r
 | POST | `/api/candidates/{candidateId}/skills` | Ajouter une compétence |
 | GET | `/api/candidates/{candidateId}/skills` | Lister les compétences |
 | DELETE | `/api/candidates/{candidateId}/skills/{skillId}` | Supprimer une compétence |
+| POST | `/api/candidates/{candidateId}/documents` | Importer un CV PDF |
 | POST | `/api/jobs/import` | Importer une offre depuis son URL |
 | GET | `/api/jobs/search` | Rechercher et filtrer les offres |
 | GET | `/api/job-sources` | Lister les sources de collecte |
 | POST | `/api/job-collections/{sourceId}/fetch` | Lancer une collecte |
 | GET | `/api/job-collections/{sourceId}/history` | Consulter l'historique de collecte |
 | GET | `/api/candidates/{candidateId}/matches` | Voir les offres classées avec explications |
+| POST | `/api/candidates/{candidateId}/applications` | Générer un brouillon personnalisé |
+| GET | `/api/candidates/{candidateId}/applications` | Lister les brouillons |
+| GET | `/api/candidates/{candidateId}/applications/{draftId}` | Consulter un brouillon |
+| PUT | `/api/candidates/{candidateId}/applications/{draftId}` | Modifier un brouillon |
+| POST | `/api/candidates/{candidateId}/applications/{draftId}/regenerate` | Régénérer un brouillon |
 
 L'import d'une offre accepte `url` et, facultativement, `title`, `description`,
 `companyName`, `location`, `jobType` et `workMode`. L'API suit les redirections HTTP
@@ -210,6 +216,42 @@ Invoke-RestMethod `
   -Uri "http://localhost:8080/api/candidates/1/matches?page=0&size=10"
 ```
 
+## Phase 5 : préparation des candidatures
+
+Par défaut, la génération utilise Ollama en local, sans fournisseur cloud configuré. Installer Ollama,
+puis télécharger le modèle par défaut et démarrer le service :
+
+```powershell
+ollama pull qwen2.5:3b
+ollama serve
+```
+
+La configuration peut être modifiée avec `OLLAMA_BASE_URL`, `OLLAMA_MODEL`,
+`OLLAMA_CONNECT_TIMEOUT_MS` et `OLLAMA_READ_TIMEOUT_MS`. Le candidat doit avoir
+un CV PDF lisible déjà importé (`documentType=CV`) avant de générer un brouillon.
+Le CV et les données de l'offre sont envoyés au service configuré : conserver
+`OLLAMA_BASE_URL` sur un service local ou de confiance.
+
+Dans Swagger, appeler `POST /api/candidates/1/applications` avec :
+
+```json
+{
+  "jobId": 1,
+  "language": "fr"
+}
+```
+
+Le brouillon comprend un CV adapté et une lettre de motivation. Il est lié à l'offre
+et au CV source, peut être consulté avec `GET /api/candidates/{candidateId}/applications`
+ou modifié avec `PUT /api/candidates/{candidateId}/applications/{draftId}`. La génération
+est limitée au français et à l'anglais. Un seul brouillon est créé par candidat et offre;
+`POST /api/candidates/{candidateId}/applications/{draftId}/regenerate` le régénère depuis
+le CV actif le plus récent et remplace le contenu précédent.
+
+La génération ne soumet jamais une candidature. Relire et corriger les textes reste
+obligatoire : l'IA peut se tromper malgré les instructions de ne pas inventer d'informations.
+La validation humaine et l'envoi seront ajoutés dans une phase ultérieure.
+
 ## Configuration
 
 Les valeurs locales par défaut sont définies dans `backend/src/main/resources/application.yml`.
@@ -225,5 +267,5 @@ La valeur locale par défaut de Spring Boot correspond à `.env.example`.
 - MapStruct génère les implémentations des mappers à la compilation.
 - `ddl-auto: update` est uniquement une commodité temporaire de développement.
   Avant une utilisation durable, ajouter Flyway puis passer à `validate`.
-- Le module documents contient l'entité et le repository. L'upload réel sera ajouté avec MinIO.
+- Les CV PDF sont actuellement stockés sur le disque local; une migration vers MinIO reste à faire.
 - Un seul profil candidat est prévu pour le MVP ; l'authentification et le rattachement au compte utilisateur viendront ensuite.

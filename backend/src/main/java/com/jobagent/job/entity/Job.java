@@ -1,5 +1,6 @@
 package com.jobagent.job.entity;
 
+import com.jobagent.application.entity.ApplicationDraft;
 import com.jobagent.company.entity.Company;
 import com.jobagent.job.entity.enums.JobStatus;
 import com.jobagent.job.entity.enums.JobType;
@@ -10,7 +11,9 @@ import lombok.*;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 @Entity
@@ -85,6 +88,10 @@ public class Job {
     @Column(name = "skill", nullable = false, length = 100)
     @Builder.Default
     private Set<String> requiredSkills = new LinkedHashSet<>();
+
+    @Builder.Default
+    @OneToMany(mappedBy = "job", cascade = CascadeType.REMOVE, orphanRemoval = true)
+    private List<ApplicationDraft> applicationDrafts = new ArrayList<>();
 
     @Column(name = "source_name", length = 100)
     private String sourceName;

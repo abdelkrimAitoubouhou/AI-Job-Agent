@@ -32,6 +32,10 @@ public interface JobRepository extends JpaRepository<Job, Long> {
     @Query("SELECT DISTINCT j FROM Job j WHERE j.status = :status")
     List<Job> findAllByStatus(@Param("status") JobStatus status);
 
+    @EntityGraph(attributePaths = {"company", "requiredSkills"})
+    @Query("SELECT DISTINCT j FROM Job j WHERE j.id = :jobId")
+    Optional<Job> findWithCompanyAndSkillsById(@Param("jobId") Long jobId);
+
     @Query(
         value = """
             SELECT DISTINCT j FROM Job j

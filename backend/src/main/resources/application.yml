@@ -39,6 +39,12 @@ springdoc:
 app:
   storage:
     cv-directory: ./uploads/cv
+  ai:
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+      model: ${OLLAMA_MODEL:qwen2.5:3b}
+      connect-timeout-ms: ${OLLAMA_CONNECT_TIMEOUT_MS:5000}
+      read-timeout-ms: ${OLLAMA_READ_TIMEOUT_MS:120000}
   job-collection:
     scheduler-check-delay-ms: 60000
     initial-delay-ms: 60000
