@@ -2,6 +2,7 @@ package com.jobagent.jobcollection.config;
 
 import com.jobagent.jobcollection.repository.JobSourceRepository;
 import com.jobagent.jobcollection.service.JobCollectionService;
+import com.jobagent.job.service.JobService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -13,6 +14,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 public class JobCollectionSchedulingConfig {
     private final JobSourceRepository sourceRepository;
     private final JobCollectionService collectionService;
+    private final JobService jobService;
 
     // Collecte toutes les 6 heures. La propriété peut être surchargée dans application.yml.
     @Scheduled(fixedDelayString = "${app.job-collection.fixed-delay-ms:21600000}",
@@ -22,5 +24,11 @@ public class JobCollectionSchedulingConfig {
             try { collectionService.fetchSource(source.getId()); }
             catch (Exception ignored) { /* chaque exécution est isolée */ }
         });
+    }
+
+    // Expires active jobs once per day.
+    @Scheduled(cron = "${app.job-collection.expire-cron:0 15 3 * * *}")
+    public void expireJobs() {
+        jobService.expireOldJobs();
     }
 }

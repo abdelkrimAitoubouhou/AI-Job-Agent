@@ -54,6 +54,13 @@ La configuration locale utilise le profil `dev` et autorise temporairement les r
 | POST | `/api/candidates/{candidateId}/skills` | Ajouter une compétence |
 | GET | `/api/candidates/{candidateId}/skills` | Lister les compétences |
 | DELETE | `/api/candidates/{candidateId}/skills/{skillId}` | Supprimer une compétence |
+| POST | `/api/jobs/import` | Importer une offre depuis son URL |
+
+L'import d'une offre accepte `url` et, facultativement, `companyName`, `location`,
+`jobType` et `workMode`. L'API lit les métadonnées JobPosting/JSON-LD et Open Graph
+disponibles sur la page. Les champs non détectés restent inconnus et peuvent être
+fournis dans la requête. Une URL déjà importée renvoie l'offre existante plutôt que
+de créer un doublon.
 
 ## Exemples PowerShell
 

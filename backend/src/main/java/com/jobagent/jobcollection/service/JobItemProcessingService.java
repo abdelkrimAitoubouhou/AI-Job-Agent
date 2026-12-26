@@ -43,7 +43,8 @@ public class JobItemProcessingService {
             throw new IllegalArgumentException("Job source URL is empty");
         }
 
-        Job existing = jobRepository.findBySourceUrl(item.link())
+        String sourceUrl = JobUrlNormalizer.normalize(item.link());
+        Job existing = jobRepository.findBySourceUrl(sourceUrl)
                 .orElse(null);
 
         Company company = resolveCompany(source, item);
@@ -61,11 +62,23 @@ public class JobItemProcessingService {
                 : detectJobType(item.title(), item.description());
 
         if (existing != null) {
+            boolean changed = false;
+            if (!existing.getTitle().equals(title)) changed = true;
+            String description = item.description() == null || item.description().isBlank()
+                    ? title : item.description();
+            if (!existing.getDescription().equals(description)) changed = true;
+            if (!existing.getCompany().equals(company)) changed = true;
+            if (existing.getLocation() == null
+                    ? source.getLocation() != null
+                    : !existing.getLocation().equals(source.getLocation())) changed = true;
+            if (existing.getJobType() != jobType) changed = true;
+            if (existing.getWorkMode() != source.getDefaultWorkMode()) changed = true;
+            if (!existing.getRequiredSkills().equals(skills)) changed = true;
+            if (!java.util.Objects.equals(existing.getSourceName(), source.getName())) changed = true;
+            if (item.publishedAt() != null
+                    && !java.util.Objects.equals(existing.getPublishedAt(), item.publishedAt())) changed = true;
             existing.setTitle(title);
-            existing.setDescription(
-                    item.description() == null || item.description().isBlank()
-                            ? title : item.description()
-            );
+            existing.setDescription(description);
             existing.setCompany(company);
             existing.setLocation(source.getLocation());
             existing.setJobType(jobType);
@@ -73,17 +86,12 @@ public class JobItemProcessingService {
             existing.setRequiredSkills(new LinkedHashSet<>(skills));
             existing.setSourceName(source.getName());
 
-            existing.setSalaryMin(null);
-            existing.setSalaryMax(null);
-            existing.setSalaryCurrency(null);
-
             if (item.publishedAt() != null) {
                 existing.setPublishedAt(item.publishedAt());
             }
 
             jobRepository.save(existing);
-
-            return ProcessingResult.UPDATED;
+            return changed ? ProcessingResult.UPDATED : ProcessingResult.DUPLICATE;
         }
 
         Job job = Job.builder()
@@ -99,7 +107,7 @@ public class JobItemProcessingService {
                 .status(JobStatus.ACTIVE)
                 .requiredSkills(new LinkedHashSet<>(skills))
                 .sourceName(source.getName())
-                .sourceUrl(item.link())
+                .sourceUrl(sourceUrl)
                 .publishedAt(item.publishedAt())
                 .build();
 
@@ -226,6 +234,7 @@ public class JobItemProcessingService {
 
     public enum ProcessingResult {
         CREATED,
-        UPDATED
+        UPDATED,
+        DUPLICATE
     }
 }

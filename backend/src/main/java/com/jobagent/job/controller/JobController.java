@@ -6,6 +6,9 @@ import com.jobagent.job.entity.enums.JobStatus;
 import com.jobagent.job.entity.enums.JobType;
 import com.jobagent.job.entity.enums.WorkMode;
 import com.jobagent.job.service.JobService;
+import com.jobagent.jobcollection.dto.JobImportRequest;
+import com.jobagent.jobcollection.dto.JobImportResponse;
+import com.jobagent.jobcollection.service.ManualJobImportService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -19,6 +22,13 @@ import org.springframework.web.bind.annotation.*;
 public class JobController {
 
     private final JobService jobService;
+    private final ManualJobImportService manualJobImportService;
+
+    @PostMapping("/import")
+    public ResponseEntity<JobImportResponse> importUrl(@Valid @RequestBody JobImportRequest request) {
+        JobImportResponse response = manualJobImportService.importUrl(request);
+        return ResponseEntity.status(response.created() ? HttpStatus.CREATED : HttpStatus.OK).body(response);
+    }
 
     @PostMapping
     public ResponseEntity<JobResponse> create(@Valid @RequestBody JobRequest request) {

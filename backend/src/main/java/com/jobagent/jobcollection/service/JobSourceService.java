@@ -17,15 +17,21 @@ public class JobSourceService {
     private final CompanyRepository companyRepository;
 
     public JobSourceResponse create(JobSourceRequest r) {
-        if (sourceRepository.existsBySourceUrl(r.sourceUrl().trim()))
+        String sourceUrl = JobUrlNormalizer.normalize(r.sourceUrl());
+        if (sourceRepository.existsBySourceUrl(sourceUrl))
             throw new IllegalArgumentException("A job source with this URL already exists.");
-        return JobSourceResponse.from(sourceRepository.save(toEntity(new JobSource(), r)));
+        JobSource source = toEntity(new JobSource(), r);
+        source.setSourceUrl(sourceUrl);
+        return JobSourceResponse.from(sourceRepository.save(source));
     }
     public JobSourceResponse update(Long id, JobSourceRequest r) {
         JobSource s = find(id);
-        if (!s.getSourceUrl().equals(r.sourceUrl().trim()) && sourceRepository.existsBySourceUrl(r.sourceUrl().trim()))
+        String sourceUrl = JobUrlNormalizer.normalize(r.sourceUrl());
+        if (!s.getSourceUrl().equals(sourceUrl) && sourceRepository.existsBySourceUrl(sourceUrl))
             throw new IllegalArgumentException("A job source with this URL already exists.");
-        return JobSourceResponse.from(sourceRepository.save(toEntity(s, r)));
+        JobSource source = toEntity(s, r);
+        source.setSourceUrl(sourceUrl);
+        return JobSourceResponse.from(sourceRepository.save(source));
     }
     @Transactional(readOnly=true)
     public List<JobSourceResponse> getAll() { return sourceRepository.findAll().stream().map(JobSourceResponse::from).toList(); }

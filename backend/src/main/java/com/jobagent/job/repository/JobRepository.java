@@ -18,6 +18,8 @@ public interface JobRepository extends JpaRepository<Job, Long> {
 
     boolean existsBySourceUrl(String sourceUrl);
 
+    boolean existsBySourceUrlAndIdNot(String sourceUrl, Long id);
+
     Optional<Job> findBySourceUrl(String sourceUrl);
 
     List<Job> findAllByStatusAndExpiresAtBefore(JobStatus status, LocalDate date);

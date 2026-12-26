@@ -67,6 +67,8 @@ public class JobCollectionService {
                         created++;
                     } else if (result == JobItemProcessingService.ProcessingResult.UPDATED) {
                         updated++;
+                    } else if (result == JobItemProcessingService.ProcessingResult.DUPLICATE) {
+                        duplicates++;
                     }
                 } catch (Exception ex) {
                     failed++;

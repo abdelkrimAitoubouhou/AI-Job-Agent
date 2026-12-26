@@ -10,6 +10,7 @@ import com.jobagent.job.entity.enums.JobStatus;
 import com.jobagent.job.repository.JobRepository;
 import com.jobagent.job.entity.enums.JobType;
 import com.jobagent.job.entity.enums.WorkMode;
+import com.jobagent.jobcollection.service.JobUrlNormalizer;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
@@ -37,6 +38,10 @@ public class JobService {
     public JobResponse create(JobRequest request) {
         validateBusinessRules(request);
         Company company = findCompany(request.companyId());
+        String sourceUrl = JobUrlNormalizer.normalize(request.sourceUrl());
+        if (sourceUrl != null && jobRepository.existsBySourceUrl(sourceUrl)) {
+            throw new IllegalArgumentException("A job with this source URL already exists.");
+        }
 
         Job job = Job.builder()
             .title(request.title().trim())
@@ -51,7 +56,7 @@ public class JobService {
             .salaryCurrency(normalizeCurrency(request.salaryCurrency()))
             .requiredSkills(normalizeSkills(request.requiredSkills()))
             .sourceName(normalize(request.sourceName()))
-            .sourceUrl(normalize(request.sourceUrl()))
+            .sourceUrl(sourceUrl)
             .publishedAt(request.publishedAt())
             .expiresAt(request.expiresAt())
             .build();
@@ -95,6 +100,10 @@ public class JobService {
         validateBusinessRules(request);
         Job job = findJob(id);
         Company company = findCompany(request.companyId());
+        String sourceUrl = JobUrlNormalizer.normalize(request.sourceUrl());
+        if (sourceUrl != null && jobRepository.existsBySourceUrlAndIdNot(sourceUrl, id)) {
+            throw new IllegalArgumentException("A job with this source URL already exists.");
+        }
 
         job.setTitle(request.title().trim());
         job.setDescription(request.description().trim());
@@ -109,7 +118,7 @@ public class JobService {
         job.getRequiredSkills().clear();
         job.getRequiredSkills().addAll(normalizeSkills(request.requiredSkills()));
         job.setSourceName(normalize(request.sourceName()));
-        job.setSourceUrl(normalize(request.sourceUrl()));
+        job.setSourceUrl(sourceUrl);
         job.setPublishedAt(request.publishedAt());
         job.setExpiresAt(request.expiresAt());
 
