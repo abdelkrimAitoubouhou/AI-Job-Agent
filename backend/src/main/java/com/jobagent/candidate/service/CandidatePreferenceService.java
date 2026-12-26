@@ -8,6 +8,7 @@ import com.jobagent.candidate.mapper.CandidatePreferenceMapper;
 import com.jobagent.candidate.repository.CandidatePreferenceRepository;
 import com.jobagent.candidate.repository.CandidateProfileRepository;
 import com.jobagent.common.exception.ResourceNotFoundException;
+import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +24,14 @@ public class CandidatePreferenceService {
 
     public CandidatePreferenceResponse save(
             Long candidateId, CandidatePreferenceRequest request) {
+        if (request.minimumSalary() != null
+            && (request.salaryCurrency() == null || request.salaryCurrency().isBlank())) {
+            throw new IllegalArgumentException("Salary currency is required with a minimum salary.");
+        }
+        if (request.minimumSalary() == null
+            && request.salaryCurrency() != null && !request.salaryCurrency().isBlank()) {
+            throw new IllegalArgumentException("Minimum salary is required with a salary currency.");
+        }
 
         CandidateProfile candidate = profileRepository.findById(candidateId)
             .orElseThrow(() -> new ResourceNotFoundException(
@@ -38,6 +47,10 @@ public class CandidatePreferenceService {
         if (request.remotePreference() != null) {
             preference.setRemotePreference(request.remotePreference());
         }
+        preference.setMinimumSalary(request.minimumSalary());
+        preference.setSalaryCurrency(request.salaryCurrency() == null
+            ? null
+            : request.salaryCurrency().toUpperCase(Locale.ROOT));
 
         return mapper.toResponse(preferenceRepository.save(preference));
     }

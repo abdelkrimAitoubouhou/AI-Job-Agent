@@ -4,6 +4,7 @@ import com.jobagent.candidate.entity.enums.ContractType;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -59,4 +60,10 @@ public class CandidatePreference {
     @Builder.Default
     @Column(nullable = false)
     private Integer minimumMatchScore = 70;
+
+    @Column(name = "minimum_salary", precision = 12, scale = 2)
+    private BigDecimal minimumSalary;
+
+    @Column(name = "salary_currency", length = 3)
+    private String salaryCurrency;
 }

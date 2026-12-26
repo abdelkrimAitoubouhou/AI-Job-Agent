@@ -59,6 +59,7 @@ La configuration locale utilise le profil `dev` et autorise temporairement les r
 | GET | `/api/job-sources` | Lister les sources de collecte |
 | POST | `/api/job-collections/{sourceId}/fetch` | Lancer une collecte |
 | GET | `/api/job-collections/{sourceId}/history` | Consulter l'historique de collecte |
+| GET | `/api/candidates/{candidateId}/matches` | Voir les offres classées avec explications |
 
 L'import d'une offre accepte `url` et, facultativement, `title`, `description`,
 `companyName`, `location`, `jobType` et `workMode`. L'API suit les redirections HTTP
@@ -156,6 +157,8 @@ $body = @{
   contractTypes = @("CDI", "FREELANCE")
   remotePreference = $true
   minimumMatchScore = 70
+  minimumSalary = 9000
+  salaryCurrency = "MAD"
 } | ConvertTo-Json
 
 Invoke-RestMethod -Method Put `
@@ -179,6 +182,32 @@ Invoke-RestMethod -Method Post `
   -Uri "http://localhost:8080/api/candidates/1/skills" `
   -ContentType "application/json" `
   -Body $body
+```
+
+## Phase 4 : matching explicable
+
+Les préférences candidat acceptent `minimumSalary` et `salaryCurrency` en plus des
+intitulés, villes, contrats et du télétravail. Le salaire minimum doit toujours
+être accompagné d'une devise ISO à trois lettres.
+
+`GET /api/candidates/{candidateId}/matches?page=0&size=10` renvoie les offres actives
+qui atteignent le `minimumMatchScore` du candidat, classées par score décroissant.
+Ajouter `includeBelowThreshold=true` pour voir aussi les offres sous le seuil.
+Chaque résultat expose le score, les compétences correspondantes et manquantes,
+ainsi que l'explication par critère : compétences (40 points), expérience (10),
+intitulé (20), localisation (10), contrat (10), télétravail (5) et salaire (5).
+Les champs manquants ou non comparables contribuent avec un score neutre et sont
+signalés comme inconnus; ils ne sont pas présentés comme une correspondance vérifiée.
+L'expérience est une estimation basée sur le plus grand nombre d'années saisi pour
+une compétence du profil, faute de champ d'expérience professionnelle structuré.
+Le modèle ne distingue pas encore les périodes de salaire (mensuel/annuel) : les
+montants sont comparés par devise et supposés exprimés sur la même période.
+Le classement et la pagination sont calculés en mémoire sur les offres actives;
+une pagination côté base sera nécessaire pour de gros volumes.
+
+```powershell
+Invoke-RestMethod `
+  -Uri "http://localhost:8080/api/candidates/1/matches?page=0&size=10"
 ```
 
 ## Configuration

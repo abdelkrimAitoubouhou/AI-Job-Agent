@@ -2,9 +2,12 @@ package com.jobagent.candidate.controller;
 
 import com.jobagent.candidate.dto.CandidateProfileRequest;
 import com.jobagent.candidate.dto.CandidateProfileResponse;
+import com.jobagent.candidate.dto.CandidateJobMatchResponse;
+import com.jobagent.candidate.service.CandidateJobMatchService;
 import com.jobagent.candidate.service.CandidateProfileService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -15,6 +18,19 @@ import org.springframework.web.bind.annotation.*;
 public class CandidateProfileController {
 
     private final CandidateProfileService service;
+    private final CandidateJobMatchService matchService;
+
+    @GetMapping("/{candidateId}/matches")
+    public ResponseEntity<Page<CandidateJobMatchResponse>> getMatches(
+        @PathVariable Long candidateId,
+        @RequestParam(defaultValue = "0") int page,
+        @RequestParam(defaultValue = "10") int size,
+        @RequestParam(defaultValue = "false") boolean includeBelowThreshold
+    ) {
+        return ResponseEntity.ok(
+            matchService.findMatches(candidateId, page, size, includeBelowThreshold)
+        );
+    }
 
     @PostMapping
     public ResponseEntity<CandidateProfileResponse> create(
