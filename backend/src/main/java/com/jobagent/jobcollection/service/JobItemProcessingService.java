@@ -6,6 +6,7 @@ import com.jobagent.company.repository.CompanyRepository;
 import com.jobagent.job.entity.Job;
 import com.jobagent.job.entity.enums.JobStatus;
 import com.jobagent.job.entity.enums.JobType;
+import com.jobagent.job.entity.enums.WorkMode;
 import com.jobagent.job.repository.JobRepository;
 import com.jobagent.jobcollection.entity.JobSource;
 import lombok.RequiredArgsConstructor;
@@ -15,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.jobagent.jobcollection.repository.JobSourceRepository;
 
 import java.util.LinkedHashSet;
+import java.util.Objects;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -57,9 +59,18 @@ public class JobItemProcessingService {
                 item.skills(), item.title(), item.description()
         );
 
-        JobType jobType = item.jobType() != null
+        JobType detectedJobType = item.jobType() != null && item.jobType() != JobType.UNKNOWN
                 ? item.jobType()
                 : detectJobType(item.title(), item.description());
+        JobType jobType = detectedJobType == JobType.UNKNOWN
+                ? source.getDefaultJobType()
+                : detectedJobType;
+        WorkMode workMode = item.workMode() != null
+                ? item.workMode()
+                : source.getDefaultWorkMode();
+        String location = item.location() == null || item.location().isBlank()
+                ? source.getLocation()
+                : item.location().trim();
 
         if (existing != null) {
             boolean changed = false;
@@ -69,25 +80,48 @@ public class JobItemProcessingService {
             if (!existing.getDescription().equals(description)) changed = true;
             if (!existing.getCompany().equals(company)) changed = true;
             if (existing.getLocation() == null
-                    ? source.getLocation() != null
-                    : !existing.getLocation().equals(source.getLocation())) changed = true;
+                    ? location != null
+                    : !existing.getLocation().equals(location)) changed = true;
             if (existing.getJobType() != jobType) changed = true;
-            if (existing.getWorkMode() != source.getDefaultWorkMode()) changed = true;
+            if (existing.getWorkMode() != workMode) changed = true;
             if (!existing.getRequiredSkills().equals(skills)) changed = true;
-            if (!java.util.Objects.equals(existing.getSourceName(), source.getName())) changed = true;
+            if (!Objects.equals(existing.getSourceName(), source.getName())) changed = true;
             if (item.publishedAt() != null
-                    && !java.util.Objects.equals(existing.getPublishedAt(), item.publishedAt())) changed = true;
+                    && !Objects.equals(existing.getPublishedAt(), item.publishedAt())) changed = true;
+            if ((item.salaryMin() != null || item.salaryMax() != null)
+                    && (!Objects.equals(existing.getSalaryMin(), item.salaryMin())
+                    || !Objects.equals(existing.getSalaryMax(), item.salaryMax())
+                    || (item.salaryCurrency() != null
+                    && !Objects.equals(existing.getSalaryCurrency(), item.salaryCurrency())))) changed = true;
+            if (item.expiresAt() != null && !Objects.equals(existing.getExpiresAt(), item.expiresAt())) changed = true;
+            if (item.expiresAt() != null && item.expiresAt().isBefore(java.time.LocalDate.now())
+                    && existing.getStatus() != JobStatus.EXPIRED) changed = true;
+            if (item.expiresAt() != null && !item.expiresAt().isBefore(java.time.LocalDate.now())
+                    && existing.getStatus() == JobStatus.EXPIRED) changed = true;
             existing.setTitle(title);
             existing.setDescription(description);
             existing.setCompany(company);
-            existing.setLocation(source.getLocation());
+            existing.setLocation(location);
             existing.setJobType(jobType);
-            existing.setWorkMode(source.getDefaultWorkMode());
+            existing.setWorkMode(workMode);
             existing.setRequiredSkills(new LinkedHashSet<>(skills));
             existing.setSourceName(source.getName());
+            if (item.salaryMin() != null || item.salaryMax() != null) {
+                existing.setSalaryMin(item.salaryMin());
+                existing.setSalaryMax(item.salaryMax());
+                if (item.salaryCurrency() != null) existing.setSalaryCurrency(item.salaryCurrency());
+            }
 
             if (item.publishedAt() != null) {
                 existing.setPublishedAt(item.publishedAt());
+            }
+            if (item.expiresAt() != null) {
+                existing.setExpiresAt(item.expiresAt());
+                if (item.expiresAt().isBefore(java.time.LocalDate.now())) {
+                    existing.setStatus(JobStatus.EXPIRED);
+                } else if (existing.getStatus() == JobStatus.EXPIRED) {
+                    existing.setStatus(JobStatus.ACTIVE);
+                }
             }
 
             jobRepository.save(existing);
@@ -101,14 +135,19 @@ public class JobItemProcessingService {
                                 ? title : item.description()
                 )
                 .company(company)
-                .location(source.getLocation())
+                .location(location)
                 .jobType(jobType)
-                .workMode(source.getDefaultWorkMode())
-                .status(JobStatus.ACTIVE)
+                .workMode(workMode)
+                .status(item.expiresAt() != null && item.expiresAt().isBefore(java.time.LocalDate.now())
+                        ? JobStatus.EXPIRED : JobStatus.ACTIVE)
+                .salaryMin(item.salaryMin())
+                .salaryMax(item.salaryMax())
+                .salaryCurrency(item.salaryCurrency())
                 .requiredSkills(new LinkedHashSet<>(skills))
                 .sourceName(source.getName())
                 .sourceUrl(sourceUrl)
                 .publishedAt(item.publishedAt())
+                .expiresAt(item.expiresAt())
                 .build();
 
         jobRepository.save(job);

@@ -3,18 +3,19 @@ package com.jobagent.jobcollection.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jobagent.job.entity.enums.JobType;
+import com.jobagent.job.entity.enums.WorkMode;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
-import lombok.extern.slf4j.Slf4j;
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
-@Slf4j
 @Component
 public class RemoteOkApiReader {
     private static final String API_URL = "https://remoteok.com/api";
@@ -56,17 +57,19 @@ public class RemoteOkApiReader {
                 String description = clean(text(node, "description"));
                 String company = text(node, "company");
                 List<String> skills = extractTechnicalSkills(title, description, node.path("tags"));
-                log.info(
-                        "RemoteOK job: title={}, tags={}, extractedSkills={}",
-                        title,
-                        node.path("tags"),
-                        skills
-                );
                 JobType jobType = mapJobType(node, title, description);
+                BigDecimal salaryMin = decimal(node, "salary_min");
+                BigDecimal salaryMax = decimal(node, "salary_max");
+                String salaryCurrency = JobCompensationParser.normalizeCurrency(
+                    firstText(node, "salary_currency", "currency")
+                );
+                String expiresAt = firstText(node, "expires_at", "valid_through");
 
                 jobs.add(new RssJobItem(
                         title.trim(), description, url, normalizeCompany(company),
-                        parseDate(text(node, "date")), skills, jobType
+                        parseDate(text(node, "date")), skills, jobType,
+                        WorkMode.REMOTE, text(node, "location"),
+                        salaryMin, salaryMax, salaryCurrency, parseLocalDate(expiresAt)
                 ));
             }
             return jobs;
@@ -158,6 +161,25 @@ public class RemoteOkApiReader {
         return value == null || value.isNull() || !value.isValueNode() ? null : value.asText();
     }
 
+    private BigDecimal decimal(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        if (value == null || value.isNull()) return null;
+        try {
+            return new BigDecimal(value.asText().replace(",", ""));
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private LocalDate parseLocalDate(String value) {
+        if (value == null || value.isBlank()) return null;
+        try { return OffsetDateTime.parse(value).toLocalDate(); }
+        catch (Exception ignored) {
+            try { return LocalDate.parse(value); }
+            catch (Exception ignoredDate) { return null; }
+        }
+    }
+
     private String clean(String html) {
         if (html == null) return null;
         return html.replaceAll("(?is)<script[^>]*>.*?</script>", " ")
@@ -170,7 +192,7 @@ public class RemoteOkApiReader {
 
     private LocalDateTime parseDate(String value) {
         if (value == null || value.isBlank()) return null;
-        try { return OffsetDateTime.parse(value).toLocalDateTime(); }
+        try { return OffsetDateTime.parse(value).withOffsetSameInstant(java.time.ZoneOffset.UTC).toLocalDateTime(); }
         catch (Exception ignored) { return null; }
     }
 }

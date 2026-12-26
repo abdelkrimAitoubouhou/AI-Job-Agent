@@ -109,7 +109,6 @@ public class Job {
         LocalDateTime now = LocalDateTime.now();
         if (createdAt == null) createdAt = now;
         updatedAt = now;
-        if (publishedAt == null && status == JobStatus.ACTIVE) publishedAt = now;
         if (status == null) status = JobStatus.ACTIVE;
         if (requiredSkills == null) requiredSkills = new LinkedHashSet<>();
     }

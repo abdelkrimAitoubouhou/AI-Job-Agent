@@ -55,12 +55,36 @@ La configuration locale utilise le profil `dev` et autorise temporairement les r
 | GET | `/api/candidates/{candidateId}/skills` | Lister les compétences |
 | DELETE | `/api/candidates/{candidateId}/skills/{skillId}` | Supprimer une compétence |
 | POST | `/api/jobs/import` | Importer une offre depuis son URL |
+| GET | `/api/jobs/search` | Rechercher et filtrer les offres |
+| GET | `/api/job-sources` | Lister les sources de collecte |
+| POST | `/api/job-collections/{sourceId}/fetch` | Lancer une collecte |
+| GET | `/api/job-collections/{sourceId}/history` | Consulter l'historique de collecte |
 
 L'import d'une offre accepte `url` et, facultativement, `companyName`, `location`,
 `jobType` et `workMode`. L'API lit les métadonnées JobPosting/JSON-LD et Open Graph
 disponibles sur la page. Les champs non détectés restent inconnus et peuvent être
 fournis dans la requête. Une URL déjà importée renvoie l'offre existante plutôt que
-de créer un doublon.
+de créer un doublon. Les collecteurs RSS/Atom et RemoteOK normalisent également les
+champs disponibles (description, entreprise, date, compétences, contrat, salaire,
+lieu et expiration).
+L'import lit le HTML accessible directement; les pages rendues uniquement en
+JavaScript ou protégées par une authentification peuvent ne pas être analysables.
+
+La recherche conserve les filtres `q`, `companyId`, `location`, `jobType`, `workMode`,
+`status` et `skill`. Elle accepte aussi `jobTypes` répétable pour plusieurs contrats,
+`publishedAfter`/`publishedBefore` (dates inclusives au format `YYYY-MM-DD`) et une
+fourchette `salaryMin`/`salaryMax`. Les montants doivent être accompagnés de
+`salaryCurrency` (code de trois lettres, par exemple `MAD` ou `USD`); les offres sans
+salaire renseigné ne correspondent pas à une fourchette de salaire. Si `jobType` et
+`jobTypes` sont fournis ensemble, `jobTypes` prend la priorité.
+
+Exemple : `/api/jobs/search?jobTypes=CDI&jobTypes=FREELANCE&workMode=REMOTE&salaryMin=5000&salaryMax=20000&salaryCurrency=MAD&publishedAfter=2026-01-01`
+
+Les sources RSS/Atom/API se configurent avec `POST /api/job-sources`; une collecte
+peut être lancée manuellement avec `POST /api/job-collections/{sourceId}/fetch`.
+Les collectes planifiées enregistrent les volumes récupérés, créés, mis à jour,
+ignorés comme doublons et en échec, avec les états `SUCCESS`, `PARTIAL_SUCCESS` ou
+`FAILED`; les offres dont la date d'expiration est passée sont désactivées automatiquement.
 
 ## Exemples PowerShell
 

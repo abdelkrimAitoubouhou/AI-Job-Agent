@@ -79,7 +79,15 @@ public class JobCollectionService {
                     );
                 }
             }
-            history.setStatus(failed > 0 && created == 0 && updated == 0 ? "FAILED" : "SUCCESS");
+            if (failed == 0) {
+                history.setStatus("SUCCESS");
+            } else if (created + updated + duplicates > 0) {
+                history.setStatus("PARTIAL_SUCCESS");
+                error = "One or more listings could not be processed.";
+                history.setErrorMessage(error);
+            } else {
+                history.setStatus("FAILED");
+            }
         } catch (Exception ex) {
             error = ex.getMessage() == null ? "Job collection failed" : ex.getMessage();
             history.setStatus("FAILED");

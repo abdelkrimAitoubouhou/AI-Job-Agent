@@ -20,8 +20,10 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.LinkedHashSet;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+import java.util.Locale;
 import java.util.stream.Collectors;
 
 @Service
@@ -30,7 +32,8 @@ import java.util.stream.Collectors;
 public class JobService {
 
     private static final Set<String> ALLOWED_SORT_FIELDS =
-        Set.of("title", "location", "createdAt", "publishedAt", "expiresAt", "salaryMin");
+        Set.of("title", "location", "createdAt", "updatedAt", "publishedAt", "expiresAt",
+            "salaryMin", "salaryMax", "status", "jobType", "workMode");
 
     private final JobRepository jobRepository;
     private final CompanyRepository companyRepository;
@@ -53,7 +56,9 @@ public class JobService {
             .status(request.status() == null ? JobStatus.ACTIVE : request.status())
             .salaryMin(request.salaryMin())
             .salaryMax(request.salaryMax())
-            .salaryCurrency(normalizeCurrency(request.salaryCurrency()))
+            .salaryCurrency(resolveSalaryCurrency(
+                request.salaryMin(), request.salaryMax(), request.salaryCurrency()
+            ))
             .requiredSkills(normalizeSkills(request.requiredSkills()))
             .sourceName(normalize(request.sourceName()))
             .sourceUrl(sourceUrl)
@@ -80,19 +85,30 @@ public class JobService {
     @Transactional(readOnly = true)
     public Page<JobResponse> search(
         String q, Long companyId, String location, JobType jobType,
-        WorkMode workMode, JobStatus status, String skill,
+        Set<JobType> jobTypes, WorkMode workMode, JobStatus status,
+        BigDecimal salaryMin, BigDecimal salaryMax, String salaryCurrency,
+        LocalDate publishedAfter, LocalDate publishedBefore, String skill,
         int page, int size, String sortBy, String direction
     ) {
         validatePage(page, size, sortBy);
+        validateSearchFilters(salaryMin, salaryMax, salaryCurrency, publishedAfter, publishedBefore);
         if (companyId != null && !companyRepository.existsById(companyId)) {
             throw new ResourceNotFoundException("Company not found: " + companyId);
         }
         Pageable pageable = PageRequest.of(page, size,
             Sort.by(parseDirection(direction), sortBy));
 
+        boolean filterByJobTypes = jobTypes != null && !jobTypes.isEmpty();
+        Set<JobType> requestedJobTypes = filterByJobTypes
+            ? jobTypes
+            : EnumSet.allOf(JobType.class);
         return jobRepository.search(
             normalize(q), companyId, normalize(location),
-            jobType, workMode, status, normalize(skill), pageable
+            filterByJobTypes ? null : jobType, filterByJobTypes, requestedJobTypes,
+            workMode, status, salaryMin, salaryMax, normalizeOptionalCurrency(salaryCurrency),
+            publishedAfter == null ? null : publishedAfter.atStartOfDay(),
+            publishedBefore == null ? null : publishedBefore.atTime(23, 59, 59, 999_999_000),
+            normalize(skill), pageable
         ).map(JobResponse::from);
     }
 
@@ -114,7 +130,9 @@ public class JobService {
         if (request.status() != null) job.setStatus(request.status());
         job.setSalaryMin(request.salaryMin());
         job.setSalaryMax(request.salaryMax());
-        job.setSalaryCurrency(normalizeCurrency(request.salaryCurrency()));
+        job.setSalaryCurrency(resolveSalaryCurrency(
+            request.salaryMin(), request.salaryMax(), request.salaryCurrency()
+        ));
         job.getRequiredSkills().clear();
         job.getRequiredSkills().addAll(normalizeSkills(request.requiredSkills()));
         job.setSourceName(normalize(request.sourceName()));
@@ -183,6 +201,33 @@ public class JobService {
         if (!ALLOWED_SORT_FIELDS.contains(sortBy)) throw new IllegalArgumentException("Invalid sort field.");
     }
 
+    private void validateSearchFilters(
+        BigDecimal salaryMin,
+        BigDecimal salaryMax,
+        String salaryCurrency,
+        LocalDate publishedAfter,
+        LocalDate publishedBefore
+    ) {
+        if ((salaryMin != null && salaryMin.signum() < 0)
+            || (salaryMax != null && salaryMax.signum() < 0)) {
+            throw new IllegalArgumentException("Salary filters must be greater than or equal to zero.");
+        }
+        if (salaryMin != null && salaryMax != null && salaryMin.compareTo(salaryMax) > 0) {
+            throw new IllegalArgumentException("Minimum salary filter cannot exceed maximum salary filter.");
+        }
+        if ((salaryMin != null || salaryMax != null) && normalize(salaryCurrency) == null) {
+            throw new IllegalArgumentException("Salary currency is required when filtering by salary.");
+        }
+        if (salaryCurrency != null && !salaryCurrency.isBlank()
+            && !salaryCurrency.trim().matches("^[A-Za-z]{3}$")) {
+            throw new IllegalArgumentException("Currency must be a 3-letter ISO code.");
+        }
+        if (publishedAfter != null && publishedBefore != null
+            && publishedAfter.isAfter(publishedBefore)) {
+            throw new IllegalArgumentException("Publication start date cannot be after end date.");
+        }
+    }
+
     private Sort.Direction parseDirection(String direction) {
         try {
             return Sort.Direction.fromString(direction == null ? "desc" : direction);
@@ -196,7 +241,15 @@ public class JobService {
     }
 
     private String normalizeCurrency(String currency) {
-        return currency == null || currency.isBlank() ? "MAD" : currency.trim().toUpperCase();
+        return currency == null || currency.isBlank() ? "MAD" : currency.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private String resolveSalaryCurrency(BigDecimal salaryMin, BigDecimal salaryMax, String currency) {
+        return salaryMin == null && salaryMax == null ? null : normalizeCurrency(currency);
+    }
+
+    private String normalizeOptionalCurrency(String currency) {
+        return currency == null || currency.isBlank() ? null : currency.trim().toUpperCase(Locale.ROOT);
     }
 
     private Set<String> normalizeSkills(Set<String> skills) {

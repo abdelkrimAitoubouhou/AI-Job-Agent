@@ -3,6 +3,7 @@ package com.jobagent.jobcollection.config;
 import com.jobagent.jobcollection.repository.JobSourceRepository;
 import com.jobagent.jobcollection.service.JobCollectionService;
 import com.jobagent.job.service.JobService;
+import lombok.extern.slf4j.Slf4j;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -11,6 +12,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 @Configuration
 @EnableScheduling
 @RequiredArgsConstructor
+@Slf4j
 public class JobCollectionSchedulingConfig {
     private final JobSourceRepository sourceRepository;
     private final JobCollectionService collectionService;
@@ -22,7 +24,9 @@ public class JobCollectionSchedulingConfig {
     public void collectActiveSources() {
         sourceRepository.findAllByActiveTrue().forEach(source -> {
             try { collectionService.fetchSource(source.getId()); }
-            catch (Exception ignored) { /* chaque exécution est isolée */ }
+            catch (Exception ex) {
+                log.error("Scheduled collection failed for source {}", source.getId(), ex);
+            }
         });
     }
 

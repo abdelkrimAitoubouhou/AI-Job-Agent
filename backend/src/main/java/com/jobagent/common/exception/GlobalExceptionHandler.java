@@ -8,6 +8,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.client.RestClientException;
 
 import java.time.LocalDateTime;
 import java.util.stream.Collectors;
@@ -42,6 +43,16 @@ public class GlobalExceptionHandler {
         return buildResponse(
             HttpStatus.CONFLICT,
             "A database constraint was violated.",
+            request
+        );
+    }
+
+    @ExceptionHandler(RestClientException.class)
+    public ResponseEntity<ApiError> handleExternalServiceFailure(
+            RestClientException ex, HttpServletRequest request) {
+        return buildResponse(
+            HttpStatus.BAD_GATEWAY,
+            "The external job page could not be retrieved.",
             request
         );
     }

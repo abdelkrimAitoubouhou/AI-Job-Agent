@@ -16,6 +16,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.Set;
+
 @RestController
 @RequestMapping("/api/jobs")
 @RequiredArgsConstructor
@@ -70,8 +74,14 @@ public class JobController {
         @RequestParam(required = false) Long companyId,
         @RequestParam(required = false) String location,
         @RequestParam(required = false) JobType jobType,
+        @RequestParam(required = false) Set<JobType> jobTypes,
         @RequestParam(required = false) WorkMode workMode,
         @RequestParam(required = false) JobStatus status,
+        @RequestParam(required = false) BigDecimal salaryMin,
+        @RequestParam(required = false) BigDecimal salaryMax,
+        @RequestParam(required = false) String salaryCurrency,
+        @RequestParam(required = false) LocalDate publishedAfter,
+        @RequestParam(required = false) LocalDate publishedBefore,
         @RequestParam(required = false) String skill,
         @RequestParam(defaultValue = "0") int page,
         @RequestParam(defaultValue = "10") int size,
@@ -79,7 +89,8 @@ public class JobController {
         @RequestParam(defaultValue = "desc") String direction
     ) {
         return ResponseEntity.ok(jobService.search(
-            q, companyId, location, jobType, workMode, status, skill,
+            q, companyId, location, jobType, jobTypes, workMode, status,
+            salaryMin, salaryMax, salaryCurrency, publishedAfter, publishedBefore, skill,
             page, size, sortBy, direction
         ));
     }

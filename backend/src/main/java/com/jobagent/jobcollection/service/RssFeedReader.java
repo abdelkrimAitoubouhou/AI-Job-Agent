@@ -2,15 +2,18 @@ package com.jobagent.jobcollection.service;
 
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
+import org.springframework.web.util.HtmlUtils;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
+import com.jobagent.job.entity.enums.JobType;
+import com.jobagent.job.entity.enums.WorkMode;
 import org.w3c.dom.*;
 import org.xml.sax.InputSource;
 import java.io.StringReader;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.LocalDate;
 import java.util.*;
 import java.util.regex.*;
 
@@ -45,11 +48,23 @@ public class RssFeedReader {
                         link = le.getAttribute("href");
                     }
                 }
-                String creator = first(value(e,"author"), value(e,"creator"));
+                String creator = first(value(e,"company"), value(e,"employer"),
+                    value(e,"author"), value(e,"creator"));
                 String pub = first(value(e,"pubDate"), value(e,"published"), value(e,"updated"), value(e,"date"));
+                String details = title + " " + Objects.toString(description, "");
+                JobCompensationParser.Compensation compensation =
+                    JobCompensationParser.parse(details);
+                String expiration = first(value(e, "validThrough"), value(e, "expiresAt"),
+                    value(e, "expirationDate"));
+                LocalDateTime expiresAt = parseDate(expiration);
                 if (title == null || title.isBlank() || link == null || link.isBlank()) continue;
                 result.add(new RssJobItem(clean(title), clean(description), link.trim(),
-                    clean(creator), parseDate(pub), extractSkills((title+" "+Objects.toString(description,""))), null));
+                    clean(creator), parseDate(pub), extractSkills(details), detectJobType(details),
+                    detectWorkMode(details), clean(value(e, "location")),
+                    compensation == null ? null : compensation.min(),
+                    compensation == null ? null : compensation.max(),
+                    compensation == null ? null : compensation.currency(),
+                    expiresAt == null ? null : expiresAt.toLocalDate()));
             }
             return result;
         } catch (Exception ex) {
@@ -68,19 +83,44 @@ public class RssFeedReader {
             }
         }
         return null;
-    }    private String clean(String s) {
+    }
+    private String clean(String s) {
         if (s==null) return null;
-        return s.replaceAll("<[^>]*>", " ").replaceAll("&nbsp;"," ")
-            .replaceAll("&amp;","&").replaceAll("\\s+"," ").trim();
+        return HtmlUtils.htmlUnescape(s.replaceAll("<[^>]*>", " "))
+            .replaceAll("\\s+"," ").trim();
     }
     private LocalDateTime parseDate(String raw) {
         if (raw==null || raw.isBlank()) return null;
-        try { return ZonedDateTime.parse(raw, DateTimeFormatter.RFC_1123_DATE_TIME).toLocalDateTime(); }
+        try {
+            return ZonedDateTime.parse(raw, DateTimeFormatter.RFC_1123_DATE_TIME)
+                .withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
+        }
         catch (DateTimeParseException ignored) {}
-        try { return OffsetDateTime.parse(raw).toLocalDateTime(); }
+        try { return OffsetDateTime.parse(raw).withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime(); }
         catch (DateTimeParseException ignored) {}
         try { return LocalDateTime.parse(raw); }
-        catch (DateTimeParseException ignored) { return null; }
+        catch (DateTimeParseException ignored) {
+            try { return LocalDate.parse(raw).atStartOfDay(); }
+            catch (DateTimeParseException ignoredDate) { return null; }
+        }
+    }
+
+    private JobType detectJobType(String text) {
+        String value = text.toLowerCase(Locale.ROOT);
+        if (value.contains("intern") || value.contains("stage")) return JobType.INTERNSHIP;
+        if (value.contains("freelance")) return JobType.FREELANCE;
+        if (value.contains("temporary") || value.contains("temp role")) return JobType.TEMPORARY;
+        if (value.contains("cdd") || value.contains("fixed-term")) return JobType.CDD;
+        if (value.contains("cdi") || value.contains("full-time") || value.contains("permanent")) return JobType.CDI;
+        return JobType.UNKNOWN;
+    }
+
+    private WorkMode detectWorkMode(String text) {
+        String value = text.toLowerCase(Locale.ROOT);
+        if (value.contains("remote")) return WorkMode.REMOTE;
+        if (value.contains("hybrid")) return WorkMode.HYBRID;
+        if (value.contains("on-site") || value.contains("onsite")) return WorkMode.ON_SITE;
+        return null;
     }
     private List<String> extractSkills(String text) {
         if (text==null) return List.of();

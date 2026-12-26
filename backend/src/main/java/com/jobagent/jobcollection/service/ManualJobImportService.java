@@ -17,14 +17,19 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClient;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.web.util.HtmlUtils;
 
 import java.net.InetAddress;
 import java.net.http.HttpClient;
 import java.net.URI;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -70,13 +75,15 @@ public class ManualJobImportService {
         }
 
         ImportedJob imported = extract(html, canonicalUrl);
-        String companyName = firstText(request.companyName(), imported.companyName(), hostName(canonicalUrl));
+        String companyName = limit(
+            firstText(request.companyName(), imported.companyName(), hostName(canonicalUrl)), 150
+        );
         Company company = companyRepository.findByNameIgnoreCase(companyName)
             .orElseGet(() -> companyRepository.save(Company.builder()
                 .name(companyName)
                 .website(hostUrl(canonicalUrl))
                 .industry("Technology")
-                .location(firstText(request.location(), imported.location(), null))
+                .location(limit(firstText(request.location(), imported.location(), null), 100))
                 .build()));
 
         JobType jobType = request.jobType() != null
@@ -84,20 +91,25 @@ public class ManualJobImportService {
             : firstNonNull(imported.jobType(), detectJobType(imported.title(), imported.description()));
         WorkMode workMode = request.workMode() != null
             ? request.workMode()
-            : detectWorkMode(imported.title() + " " + imported.description());
+            : imported.workMode();
 
         Job job = Job.builder()
-            .title(imported.title())
+            .title(limit(imported.title(), 200))
             .description(imported.description())
             .company(company)
-            .location(firstText(request.location(), imported.location(), null))
+            .location(limit(firstText(request.location(), imported.location(), null), 150))
             .jobType(jobType)
             .workMode(workMode)
-            .status(JobStatus.ACTIVE)
+            .status(imported.expiresAt() != null && imported.expiresAt().isBefore(LocalDate.now())
+                ? JobStatus.EXPIRED : JobStatus.ACTIVE)
+            .salaryMin(imported.salaryMin())
+            .salaryMax(imported.salaryMax())
+            .salaryCurrency(imported.salaryCurrency())
             .requiredSkills(new LinkedHashSet<>(imported.skills()))
-            .sourceName(hostName(canonicalUrl))
+            .sourceName(limit(hostName(canonicalUrl), 100))
             .sourceUrl(canonicalUrl)
-            .publishedAt(LocalDateTime.now())
+            .publishedAt(imported.publishedAt())
+            .expiresAt(imported.expiresAt())
             .build();
 
         return new JobImportResponse(JobResponse.from(jobRepository.save(job)), true);
@@ -130,10 +142,12 @@ public class ManualJobImportService {
     }
 
     private ImportedJob extract(String html, String url) {
-        String jsonLd = extractJsonLd(html);
-        if (jsonLd != null) {
+        Matcher jsonLdMatcher = Pattern.compile(
+            "(?is)<script[^>]+type=[\"']application/ld\\+json[\"'][^>]*>(.*?)</script>"
+        ).matcher(html);
+        while (jsonLdMatcher.find()) {
             try {
-                JsonNode root = objectMapper.readTree(jsonLd);
+                JsonNode root = objectMapper.readTree(jsonLdMatcher.group(1));
                 JsonNode job = findJobPosting(root);
                 if (job != null) {
                     return new ImportedJob(
@@ -142,33 +156,35 @@ public class ManualJobImportService {
                         clean(companyName(job, html)),
                         jobLocation(job),
                         extractJobType(text(job, "employmentType")),
-                        extractSkills(text(job, "title") + " " + text(job, "description"))
+                        extractSkills(text(job, "title") + " " + text(job, "description")),
+                        jobWorkMode(job, text(job, "title") + " " + text(job, "description")),
+                        extractCompensation(job),
+                        parseExpiration(text(job, "validThrough")),
+                        parsePublishedAt(text(job, "datePosted"))
                     );
                 }
             } catch (Exception ignored) {
-                // Fall back to OpenGraph and standard HTML metadata.
+                // Continue through the page's JSON-LD blocks and metadata fallbacks.
             }
         }
 
         String title = firstText(meta(html, "og:title"), title(html), "Imported job");
-        String description = firstText(meta(html, "og:description"), meta(html, "description"), "Job imported from " + url);
-        String combined = title + " " + description;
+        String description = firstText(meta(html, "og:description"), meta(html, "description"),
+            "Job imported from " + url);
+        String combined = title + " " + description + " " + Objects.toString(meta(html, "job:salary"), "");
+        JobCompensationParser.Compensation compensation = textCompensation(combined);
         return new ImportedJob(
             clean(title),
             clean(description),
-            firstText(meta(html, "og:site_name"), null),
-            null,
+            firstText(meta(html, "job:company"), hostName(url)),
+            firstText(meta(html, "job:location"), null),
             detectJobType(title, description),
-            extractSkills(combined)
+            extractSkills(combined),
+            detectWorkMode(combined),
+            compensation,
+            parseExpiration(meta(html, "job:expires")),
+            parsePublishedAt(firstText(meta(html, "article:published_time"), meta(html, "datePublished")))
         );
-    }
-
-    private String extractJsonLd(String html) {
-        Matcher matcher = Pattern.compile(
-            "(?is)<script[^>]+type=[\"']application/ld\\+json[\"'][^>]*>(.*?)</script>"
-        ).matcher(html);
-        if (matcher.find()) return matcher.group(1);
-        return null;
     }
 
     private JsonNode findJobPosting(JsonNode node) {
@@ -250,13 +266,70 @@ public class ManualJobImportService {
         );
     }
 
+    private WorkMode jobWorkMode(JsonNode job, String searchableText) {
+        String locationType = text(job, "jobLocationType");
+        if (locationType != null && locationType.toUpperCase(Locale.ROOT).contains("TELECOMMUTE")) {
+            return WorkMode.REMOTE;
+        }
+        return detectWorkMode(searchableText);
+    }
+
+    private JobCompensationParser.Compensation extractCompensation(JsonNode job) {
+        JsonNode baseSalary = job.get("baseSalary");
+        if (baseSalary == null || !baseSalary.isObject()) {
+            return textCompensation(text(job, "description"));
+        }
+
+        JsonNode salaryValue = baseSalary.get("value");
+        JsonNode range = salaryValue != null && salaryValue.isObject() ? salaryValue : baseSalary;
+        BigDecimal min = decimal(range.get("minValue"));
+        BigDecimal max = decimal(range.get("maxValue"));
+        if (salaryValue != null && salaryValue.isValueNode()) min = decimal(salaryValue);
+        if (min == null) min = decimal(range.get("value"));
+        String currency = JobCompensationParser.normalizeCurrency(text(baseSalary, "currency"));
+        if (min == null || currency == null || (max != null && min.compareTo(max) > 0)) {
+            return textCompensation(text(job, "description"));
+        }
+        return new JobCompensationParser.Compensation(min, max, currency);
+    }
+
+    private JobCompensationParser.Compensation textCompensation(String text) {
+        return JobCompensationParser.parse(text);
+    }
+
+    private BigDecimal decimal(JsonNode value) {
+        if (value == null || value.isNull()) return null;
+        try {
+            return new BigDecimal(value.asText().replace(",", ""));
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private LocalDate parseExpiration(String value) {
+        if (value == null || value.isBlank()) return null;
+        try { return LocalDate.parse(value.substring(0, Math.min(10, value.length()))); }
+        catch (Exception ex) { return null; }
+    }
+
+    private LocalDateTime parsePublishedAt(String value) {
+        if (value == null || value.isBlank()) return null;
+        try { return OffsetDateTime.parse(value).withOffsetSameInstant(java.time.ZoneOffset.UTC).toLocalDateTime(); }
+        catch (Exception ignored) {
+            try { return LocalDateTime.parse(value); }
+            catch (Exception ignoredDateTime) {
+                try { return LocalDate.parse(value).atStartOfDay(); }
+                catch (Exception ignoredDate) { return null; }
+            }
+        }
+    }
+
     private String clean(String value) {
         if (value == null) return null;
-        String result = value
+        String result = HtmlUtils.htmlUnescape(value
             .replaceAll("(?is)<script[^>]*>.*?</script>", " ")
             .replaceAll("(?is)<style[^>]*>.*?</style>", " ")
-            .replaceAll("<[^>]*>", " ")
-            .replace("&nbsp;", " ").replace("&amp;", "&")
+            .replaceAll("<[^>]*>", " "))
             .replaceAll("\\s+", " ").trim();
         return result.isBlank() ? null : result;
     }
@@ -266,6 +339,12 @@ public class ManualJobImportService {
             if (value != null && !value.isBlank()) return value.trim();
         }
         return null;
+    }
+
+    private String limit(String value, int maxLength) {
+        return value == null || value.length() <= maxLength
+            ? value
+            : value.substring(0, maxLength);
     }
 
     private <T> T firstNonNull(T first, T second) {
@@ -336,6 +415,20 @@ public class ManualJobImportService {
         String companyName,
         String location,
         JobType jobType,
-        Set<String> skills
-    ) {}
+        Set<String> skills,
+        WorkMode workMode,
+        JobCompensationParser.Compensation compensation,
+        LocalDate expiresAt,
+        LocalDateTime publishedAt
+    ) {
+        BigDecimal salaryMin() {
+            return compensation == null ? null : compensation.min();
+        }
+        BigDecimal salaryMax() {
+            return compensation == null ? null : compensation.max();
+        }
+        String salaryCurrency() {
+            return compensation == null ? null : compensation.currency();
+        }
+    }
 }
