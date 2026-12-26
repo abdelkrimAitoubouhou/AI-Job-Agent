@@ -100,9 +100,32 @@ Exemple : `/api/jobs/search?jobTypes=CDI&jobTypes=FREELANCE&workMode=REMOTE&sala
 
 Les sources RSS/Atom/API se configurent avec `POST /api/job-sources`; une collecte
 peut être lancée manuellement avec `POST /api/job-collections/{sourceId}/fetch`.
+Chaque source possède son propre `fetchIntervalMinutes` (15 à 43 200 minutes),
+configurable à sa création ou modification. Le planificateur vérifie les sources
+actives chaque minute et ne relance que celles dont l'intervalle est échu.
+
+Exemple de source RSS :
+
+```json
+{
+  "name": "Example jobs",
+  "type": "RSS",
+  "sourceUrl": "https://example.com/jobs.xml",
+  "location": "Casablanca",
+  "defaultJobType": "CDI",
+  "defaultWorkMode": "HYBRID",
+  "fetchIntervalMinutes": 360,
+  "active": true
+}
+```
+
 Les collectes planifiées enregistrent les volumes récupérés, créés, mis à jour,
 ignorés comme doublons et en échec, avec les états `SUCCESS`, `PARTIAL_SUCCESS` ou
 `FAILED`; les offres dont la date d'expiration est passée sont désactivées automatiquement.
+Les erreurs réseau temporaires sont retentées (3 essais par défaut); chaque collecte
+traite au plus 500 annonces afin de borner la charge. Si une source en fournit plus,
+le curseur de collecte reprend au lot suivant à l'exécution suivante. Ces valeurs
+sont configurables dans `app.job-collection` de `application.yml`.
 
 ## Exemples PowerShell
 

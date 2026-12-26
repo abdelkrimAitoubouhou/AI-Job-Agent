@@ -42,6 +42,7 @@ public class JobSourceService {
         s.setName(r.name().trim()); s.setType(r.type()); s.setSourceUrl(r.sourceUrl().trim());
         s.setLocation(r.location()==null?null:r.location().trim());
         s.setDefaultJobType(r.defaultJobType()); s.setDefaultWorkMode(r.defaultWorkMode());
+        if (r.fetchIntervalMinutes() != null) s.setFetchIntervalMinutes(r.fetchIntervalMinutes());
         s.setActive(r.active()==null || r.active());
         if (r.defaultCompanyId()!=null) s.setDefaultCompany(companyRepository.findById(r.defaultCompanyId())
             .orElseThrow(() -> new ResourceNotFoundException("Company not found: "+r.defaultCompanyId())));

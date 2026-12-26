@@ -4,6 +4,7 @@ import com.jobagent.job.entity.enums.JobType;
 import com.jobagent.job.entity.enums.WorkMode;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.ColumnDefault;
 import java.time.LocalDateTime;
 
 @Entity
@@ -44,6 +45,16 @@ public class JobSource {
     @Column(nullable = false)
     @Builder.Default
     private boolean active = true;
+
+    @Column(name = "fetch_interval_minutes", nullable = false)
+    @ColumnDefault("360")
+    @Builder.Default
+    private int fetchIntervalMinutes = 360;
+
+    @Column(name = "next_item_offset", nullable = false)
+    @ColumnDefault("0")
+    @Builder.Default
+    private int nextItemOffset = 0;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

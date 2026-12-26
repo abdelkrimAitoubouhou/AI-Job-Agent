@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jobagent.job.entity.enums.JobType;
 import com.jobagent.job.entity.enums.WorkMode;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestClient;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.LocalDateTime;
@@ -19,23 +18,22 @@ import java.util.regex.Pattern;
 @Component
 public class RemoteOkApiReader {
     private static final String API_URL = "https://remoteok.com/api";
+    private static final int MAX_API_BYTES = 5 * 1024 * 1024;
 
     // Only technical terms are retained. Generic RemoteOK tags such as "ops",
     // "programming" and "technical" are intentionally excluded.
     private static final Map<String, String> TECHNICAL_SKILLS = technicalSkills();
 
-    private final RestClient restClient = RestClient.builder()
-            .defaultHeader("User-Agent", "AI-Job-Agent/1.0 (job aggregator)")
-            .defaultHeader("Accept", "application/json")
-            .build();
+    private final JobSourceHttpClient httpClient;
     private final ObjectMapper objectMapper;
 
-    public RemoteOkApiReader(ObjectMapper objectMapper) {
+    public RemoteOkApiReader(JobSourceHttpClient httpClient, ObjectMapper objectMapper) {
+        this.httpClient = httpClient;
         this.objectMapper = objectMapper;
     }
 
     public List<RssJobItem> read() {
-        String body = restClient.get().uri(API_URL).retrieve().body(String.class);
+        String body = httpClient.getText(API_URL, "application/json", MAX_API_BYTES);
         if (body == null || body.isBlank()) return List.of();
 
         try {

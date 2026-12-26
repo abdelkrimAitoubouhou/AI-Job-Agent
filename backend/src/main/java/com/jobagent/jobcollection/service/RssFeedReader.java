@@ -1,7 +1,6 @@
 package com.jobagent.jobcollection.service;
 
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestClient;
 import org.springframework.web.util.HtmlUtils;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -19,12 +18,17 @@ import java.util.regex.*;
 
 @Component
 public class RssFeedReader {
-    private final RestClient restClient = RestClient.builder()
-        .defaultHeader("User-Agent", "AI-Job-Agent/1.0")
-        .build();
+    private static final int MAX_FEED_BYTES = 5 * 1024 * 1024;
+    private final JobSourceHttpClient httpClient;
+
+    public RssFeedReader(JobSourceHttpClient httpClient) {
+        this.httpClient = httpClient;
+    }
 
     public List<RssJobItem> read(String url) {
-        String xml = restClient.get().uri(url).retrieve().body(String.class);
+        String xml = httpClient.getText(
+            url, "application/rss+xml,application/atom+xml,application/xml,text/xml,*/*", MAX_FEED_BYTES
+        );
         if (xml == null || xml.isBlank()) return List.of();
         try {
             DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();

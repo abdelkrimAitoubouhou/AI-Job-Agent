@@ -13,5 +13,6 @@ public record JobSourceRequest(
     Long defaultCompanyId,
     @NotNull JobType defaultJobType,
     @NotNull WorkMode defaultWorkMode,
+    @Min(15) @Max(43200) Integer fetchIntervalMinutes,
     Boolean active
 ) {}

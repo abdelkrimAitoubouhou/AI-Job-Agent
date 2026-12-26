@@ -40,6 +40,9 @@ app:
   storage:
     cv-directory: ./uploads/cv
   job-collection:
-    fixed-delay-ms: 21600000
+    scheduler-check-delay-ms: 60000
     initial-delay-ms: 60000
+    retry-attempts: 3
+    retry-delay-ms: 500
+    max-items-per-fetch: 500
     expire-cron: "0 15 3 * * *"
